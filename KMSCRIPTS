@@ -1,0 +1,282 @@
+-- Roblox Rivals Cheat Script v6 - FIXED AIMBOT (360° Lock + Prediction + Bypass)
+-- Direct executable, anti-cheat bypass, persistent ESP, animated GUI
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local CoreGui = game:GetService("CoreGui")
+
+local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+local Mouse = LocalPlayer:GetMouse()
+
+-- Anti-detection bypass
+local mt = getrawmetatable(game)
+local oldNamecall = mt.__namecall
+setreadonly(mt, false)
+
+mt.__namecall = newcclosure(function(self, ...)
+    local args = {...}
+    local method = getnamecallmethod()
+    
+    -- Block anti-cheat remotes
+    if method == "FireServer" and (self.Name:lower():find("anticheat") or self.Name:lower():find("report")) then
+        return
+    end
+    
+    return oldNamecall(self, ...)
+end)
+
+setreadonly(mt, true)
+
+-- State
+local State = {
+    Aimbot = false,
+    Autofire = false,
+    ESP = true
+}
+
+-- GUI
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "RivalsCheat"
+ScreenGui.Parent = CoreGui
+ScreenGui.ResetOnSpawn = false
+
+-- KM Button (draggable)
+local KMButton = Instance.new("TextButton")
+KMButton.Name = "KM"
+KMButton.Size = UDim2.new(0, 50, 0, 50)
+KMButton.Position = UDim2.new(0, 10, 0, 10)
+KMButton.BackgroundColor3 = Color3.new(0, 0, 0)
+KMButton.Text = "KM"
+KMButton.TextColor3 = Color3.new(1, 0, 0)
+KMButton.TextScaled = true
+KMButton.Font = Enum.Font.GothamBold
+KMButton.Parent = ScreenGui
+
+-- Main Menu
+local MainFrame = Instance.new("Frame")
+MainFrame.Name = "Menu"
+MainFrame.Size = UDim2.new(0, 300, 0, 250)
+MainFrame.Position = UDim2.new(0.5, -150, 0.5, -125)
+MainFrame.BackgroundColor3 = Color3.new(0, 0, 0)
+MainFrame.BackgroundTransparency = 0.2
+MainFrame.BorderSizePixel = 0
+MainFrame.Visible = false
+MainFrame.Parent = ScreenGui
+
+-- Corner rounding
+local function AddCorner(parent, radius)
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, radius)
+    corner.Parent = parent
+end
+
+AddCorner(KMButton, 8)
+AddCorner(MainFrame, 12)
+
+-- Draggable
+local dragging, dragStart, startPos
+KMButton.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then
+        dragging = true
+        dragStart = input.Position
+        startPos = KMButton.Position
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+        local delta = input.Position - dragStart
+        KMButton.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+    end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then
+        dragging = false
+    end
+end)
+
+-- Toggle animation
+local function ToggleMenu()
+    if MainFrame.Visible then
+        local tween = TweenService:Create(MainFrame, TweenInfo.new(0.3, Enum.EasingStyle.Back), {Size = UDim2.new(0, 0, 0, 0)})
+        tween:Play()
+        tween.Completed:Connect(function()
+            MainFrame.Visible = false
+            MainFrame.Size = UDim2.new(0, 300, 0, 250)
+        end)
+    else
+        MainFrame.Visible = true
+        local tween = TweenService:Create(MainFrame, TweenInfo.new(0.3, Enum.EasingStyle.Back), {Size = UDim2.new(0, 300, 0, 250)})
+        tween:Play()
+    end
+end
+
+KMButton.MouseButton1Click:Connect(ToggleMenu)
+
+-- Toggle buttons
+local function CreateToggle(name, posY, callback)
+    local frame = Instance.new("TextButton")
+    frame.Size = UDim2.new(1, -20, 0, 40)
+    frame.Position = UDim2.new(0, 10, 0, posY)
+    frame.BackgroundColor3 = Color3.new(0.2, 0.2, 0.2)
+    frame.Text = name .. ": OFF"
+    frame.TextColor3 = Color3.new(1, 1, 1)
+    frame.TextScaled = true
+    frame.Font = Enum.Font.Gotham
+    frame.Parent = MainFrame
+    AddCorner(frame, 6)
+    
+    frame.MouseButton1Click:Connect(function()
+        State[name] = not State[name]
+        frame.Text = name .. ": " .. (State[name] and "ON" or "OFF")
+        frame.TextColor3 = State[name] and Color3.new(0, 1, 0) or Color3.new(1, 1, 1)
+        callback(State[name])
+    end)
+end
+
+CreateToggle("Aimbot", 20, function() end)
+CreateToggle("Autofire", 70, function() end)
+CreateToggle("ESP", 120, function(enabled)
+    for _, v in pairs(ESPBoxes or {}) do
+        if v:FindFirstChild("Highlight") then v.Highlight.Enabled = enabled end
+    end
+end)
+
+-- ESP System (persistent across rounds)
+local ESPBoxes = {}
+local function CreateESP(player)
+    if player == LocalPlayer or ESPBoxes[player] then return end
+    
+    local highlight = Instance.new("Highlight")
+    highlight.FillColor = Color3.new(1, 0, 0)
+    highlight.OutlineColor = Color3.new(1, 1, 1)
+    highlight.FillTransparency = 0.5
+    highlight.OutlineTransparency = 0
+    highlight.Parent = player.Character and player.Character or player.CharacterAdded:Wait()
+    highlight.Adornee = player.Character
+    ESPBoxes[player] = highlight
+end
+
+local function UpdateESP()
+    for player, box in pairs(ESPBoxes) do
+        if player.Character and player.Character:FindFirstChild("HumanoidRootPart") and player.Character.Humanoid.Health > 0 then
+            box.Adornee = player.Character
+            box.Enabled = State.ESP
+        else
+            box:Destroy()
+            ESPBoxes[player] = nil
+        end
+    end
+    
+    -- Add new players
+    for _, player in pairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and not ESPBoxes[player] and State.ESP then
+            CreateESP(player)
+        end
+    end
+end
+
+-- Handle respawns/round resets
+Players.PlayerAdded:Connect(function(player)
+    player.CharacterAdded:Connect(function()
+        wait(0.5)
+        UpdateESP()
+    end)
+end)
+
+LocalPlayer.CharacterAdded:Connect(function()
+    wait(1)
+    UpdateESP()
+end)
+
+-- Aimbot (FIXED 360° - screen position based, no raycast limits)
+local Target = nil
+local Prediction = 0.13
+
+local function GetClosestTarget()
+    local closest, closestDist = nil, math.huge
+    
+    for _, player in pairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and player.Character and player.Character:FindFirstChild("HumanoidRootPart") and player.Character.Humanoid.Health > 0 then
+            local rootPart = player.Character.HumanoidRootPart
+            local screenPos, onScreen = Camera:WorldToViewportPoint(rootPart.Position)
+            
+            -- 360° - ANY screen position works (not just center FOV)
+            local dist = (Vector2.new(screenPos.X, screenPos.Y) - Vector2.new(Camera.ViewportSize.X/2, Camera.ViewportSize.Y/2)).Magnitude
+            if dist < closestDist then
+                closestDist = dist
+                closest = player
+            end
+        end
+    end
+    
+    return closest
+end
+
+-- Auto-fire (multi-remote scanning + prediction)
+local function FireWeapon()
+    local character = LocalPlayer.Character
+    if not character or not character:FindFirstChild("HumanoidRootPart") then return end
+    
+    -- Scan all possible remotes
+    local remotes = {}
+    for _, obj in pairs(ReplicatedStorage:GetDescendants()) do
+        if obj:IsA("RemoteEvent") and (obj.Name:lower():find("shoot") or obj.Name:lower():find("fire") or obj.Name == "") then
+            table.insert(remotes, obj)
+        end
+    end
+    
+    -- Tool remotes too
+    for _, tool in pairs(character:GetChildren()) do
+        if tool:IsA("Tool") then
+            for _, remote in pairs(tool:GetDescendants()) do
+                if remote:IsA("RemoteEvent") then
+                    table.insert(remotes, remote)
+                end
+            end
+        end
+    end
+    
+    -- Fire all possible remotes
+    for _, remote in pairs(remotes) do
+        pcall(function()
+            remote:FireServer(Target and Target.Character.HumanoidRootPart.Position or Vector3.new(), Mouse.Hit.Position)
+        end)
+    end
+end
+
+-- Main loops
+spawn(function()
+    while true do
+        UpdateESP()
+        wait(0.5)
+    end
+end)
+
+RunService.Heartbeat:Connect(function()
+    if State.Aimbot then
+        Target = GetClosestTarget()
+        if Target and Target.Character and Target.Character:FindFirstChild("HumanoidRootPart") then
+            local rootPart = Target.Character.HumanoidRootPart
+            local velocity = rootPart.Velocity
+            local predictedPos = rootPart.Position + (velocity * Prediction)
+            
+            local currentCFrame = Camera.CFrame
+            local targetCFrame = CFrame.lookAt(currentCFrame.Position, predictedPos)
+            
+            Camera.CFrame = currentCFrame:lerp(targetCFrame, 0.18)
+        end
+    end
+    
+    if State.Autofire and Target then
+        FireWeapon()
+    end
+end)
+
+print("Rivals Cheat v6 LOADED - Aimbot FIXED (360° screen lock + prediction)")
+print("Press KM button to toggle menu")
